@@ -29,3 +29,4 @@ frontend/dist/
 # IDE
 .vscode/
 .idea/
+backend/certificates/
