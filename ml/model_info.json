@@ -1,0 +1,14 @@
+{
+  "model_name": "HistGradientBoostingRegressor",
+  "model_version": "2.0",
+  "target": "true_demand",
+  "algorithm": "HistGradientBoostingRegressor",
+  "framework": "scikit-learn",
+  "serialization": "joblib",
+  "removed_features": [
+    "is_working_day",
+    "is_holiday",
+    "day_type",
+    "holiday_name"
+  ]
+}
