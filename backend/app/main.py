@@ -2,15 +2,18 @@
 import logging
 from contextlib import asynccontextmanager
 
-import app.models  # noqa: F401 - Registers all SQLAlchemy models
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+# Register all SQLAlchemy models before creating tables.
+import app.models
+
 from app.config import get_settings
 from app.database.database import Base, engine
 from app.database.migrations import ensure_schema
+
 from app.routes import (
     actual_demand_router,
     auth_router,
@@ -24,6 +27,7 @@ from app.routes import (
     suppliers_router,
 )
 from app.routes import smart
+
 from app.services.model_loader import get_demand_model
 from app.utils.exceptions import register_exception_handlers
 from app.utils.logging_config import configure_logging
@@ -50,35 +54,37 @@ async def lifespan(app: FastAPI):
         settings.ENVIRONMENT,
     )
 
-    # 1. Verify database connectivity
-    with engine.connect() as conn:
-        conn.execute(text("SELECT 1"))
+    try:
+        # 1. Verify database connection
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
 
-    logger.info("Database connection successful.")
+        logger.info("Database connection successful.")
 
-    # 2. Create missing tables from registered SQLAlchemy models.
-    # Existing tables and their data are preserved.
-    Base.metadata.create_all(bind=engine)
+        # 2. Create all registered SQLAlchemy tables
+        Base.metadata.create_all(bind=engine)
 
-    logger.info("Database tables verified successfully.")
+        logger.info("Database tables verified successfully.")
 
-    # 3. Apply additional schema migrations and indexes
-    ensure_schema(engine)
+        # 3. Apply additive migrations
+        ensure_schema(engine)
 
-    logger.info("Database schema migrations completed.")
+        logger.info("Database schema migrations completed.")
 
-    # 4. Load the ML demand forecasting model
-    get_demand_model()
+        # 4. Load ML model
+        get_demand_model()
 
-    logger.info("ML demand forecasting model loaded.")
+        logger.info("ML demand forecasting model loaded.")
 
-    logger.info("Application startup complete.")
+    except Exception:
+        logger.exception("Application startup failed.")
+        engine.dispose()
+        raise
 
     yield
 
-    # Application shutdown
+    # Application shutdown.
     engine.dispose()
-
     logger.info("Application shutdown complete.")
 
 
@@ -98,10 +104,10 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # Register exception handlers
+    # Register exception handlers.
     register_exception_handlers(application)
 
-    # CORS configuration
+    # Configure CORS.
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.CORS_ORIGINS,
@@ -120,7 +126,7 @@ def create_app() -> FastAPI:
         ],
     )
 
-    # Security and request-size middleware
+    # Security and request-size middleware.
     @application.middleware("http")
     async def security_and_size_limit_middleware(
         request: Request,
@@ -137,11 +143,10 @@ def create_app() -> FastAPI:
                         status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                         content={
                             "detail": (
-                                "Request payload exceeds maximum allowed size."
+                                "Request payload exceeds "
+                                "maximum allowed size."
                             ),
-                            "status_code": (
-                                status.HTTP_413_CONTENT_TOO_LARGE
-                            ),
+                            "status_code": 413,
                         },
                     )
 
@@ -150,7 +155,7 @@ def create_app() -> FastAPI:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     content={
                         "detail": "Invalid Content-Length header.",
-                        "status_code": status.HTTP_400_BAD_REQUEST,
+                        "status_code": 400,
                     },
                 )
 
@@ -162,28 +167,25 @@ def create_app() -> FastAPI:
                     status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                     content={
                         "detail": (
-                            "Request payload exceeds maximum allowed size."
+                            "Request payload exceeds "
+                            "maximum allowed size."
                         ),
-                        "status_code": (
-                            status.HTTP_413_CONTENT_TOO_LARGE
-                        ),
+                        "status_code": 413,
                     },
                 )
 
         response = await call_next(request)
 
-        # Security response headers
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
 
-        # Prevent caching authentication responses
         if request.url.path.startswith("/api/v1/auth"):
             response.headers["Cache-Control"] = "no-store"
 
         return response
 
-    # Root endpoint
+    # Root endpoint.
     @application.get("/", tags=["Health"])
     def home():
         return {
@@ -191,7 +193,7 @@ def create_app() -> FastAPI:
             "version": settings.APP_VERSION,
         }
 
-    # Health-check endpoints
+    # Health endpoints.
     @application.get("/health", tags=["Health"])
     @application.get("/api/health", tags=["Health"])
     def health_check():
@@ -201,7 +203,7 @@ def create_app() -> FastAPI:
             "version": settings.APP_VERSION,
         }
 
-    # Register application routers
+    # Register API routers.
     application.include_router(auth_router)
     application.include_router(food_router)
     application.include_router(orders_router)
@@ -213,11 +215,9 @@ def create_app() -> FastAPI:
     application.include_router(expenses_router)
     application.include_router(dashboard_router)
 
-    # Smart canteen routes
     application.include_router(smart.router)
 
     return application
 
 
-# Application entry point
 app = create_app()
